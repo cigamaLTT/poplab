@@ -8,4 +8,4 @@ FROM alpine:3.23
 RUN apk add --no-cache iproute2-tc curl
 COPY --from=build /out/ /usr/local/bin/
 COPY site/ /site/
-ENTRYPOINT ["netem"]
+COPY netem/ /netem/

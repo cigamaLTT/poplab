@@ -1,6 +1,7 @@
 // Command cdn is a caching proxy in front of the origin.
-// Files are kept in memory after the first request. X-Cache is HIT or MISS.
-// POST /reset empties the cache.
+// Files that the origin allows to be cached are kept in memory after the first request.
+// X-Cache is HIT, MISS (fetched and stored) or BYPASS (fetched, not stored).
+// POST /admin/reset empties the cache.
 package main
 
 import (
@@ -8,14 +9,17 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
+	"strings"
 	"sync"
 )
 
-// entry is one cached file.
+// entry is one response from the origin.
 type entry struct {
-	contentType string
-	body        []byte
+	status int
+	header http.Header
+	body   []byte
 }
 
 type cdn struct {
@@ -25,38 +29,58 @@ type cdn struct {
 	cache map[string]entry
 }
 
-func (c *cdn) serveFile(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Path
+func (c *cdn) serve(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.RequestURI()
 
 	c.mu.Lock()
-	e, ok := c.cache[path]
+	e, ok := c.cache[key]
 	c.mu.Unlock()
 
-	if ok {
-		w.Header().Set("X-Cache", "HIT")
-	} else {
-		var status int
+	result := "HIT"
+	if !ok {
 		var err error
-		e, status, err = c.fetch(path)
+		e, err = c.fetch(key)
 		if err != nil {
-			log.Printf("origin error for %s: %v", path, err)
+			log.Printf("origin error for %s: %v", key, err)
 			http.Error(w, "origin unreachable", http.StatusBadGateway)
 			return
 		}
-		if status != http.StatusOK {
-			http.Error(w, http.StatusText(status), status)
-			return
-		}
 
-		c.mu.Lock()
-		c.cache[path] = e
-		c.mu.Unlock()
-		w.Header().Set("X-Cache", "MISS")
+		result = "BYPASS"
+		if e.status == http.StatusOK && cacheable(e.header) {
+			c.mu.Lock()
+			c.cache[key] = e
+			c.mu.Unlock()
+			result = "MISS"
+		}
 	}
 
-	log.Printf("%s %s", w.Header().Get("X-Cache"), path)
-	w.Header().Set("Content-Type", e.contentType)
+	log.Printf("%s %s", result, key)
+	maps.Copy(w.Header(), e.header)
+	w.Header().Set("X-Cache", result)
+	w.WriteHeader(e.status)
 	w.Write(e.body)
+}
+
+// cacheable reports whether the origin allows a shared cache to store the response.
+func cacheable(h http.Header) bool {
+	cc := h.Get("Cache-Control")
+	return !strings.Contains(cc, "no-store") && !strings.Contains(cc, "private")
+}
+
+// fetch downloads one file from the origin.
+func (c *cdn) fetch(key string) (entry, error) {
+	resp, err := http.Get(c.origin + key)
+	if err != nil {
+		return entry{}, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return entry{}, err
+	}
+	return entry{status: resp.StatusCode, header: resp.Header, body: body}, nil
 }
 
 func (c *cdn) reset(w http.ResponseWriter, r *http.Request) {
@@ -69,31 +93,16 @@ func (c *cdn) reset(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "removed %d files\n", n)
 }
 
-// fetch downloads one file from the origin.
-func (c *cdn) fetch(path string) (entry, int, error) {
-	resp, err := http.Get(c.origin + path)
-	if err != nil {
-		return entry{}, 0, err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return entry{}, 0, err
-	}
-	return entry{contentType: resp.Header.Get("Content-Type"), body: body}, resp.StatusCode, nil
-}
-
 func main() {
 	addr := flag.String("addr", ":80", "listen address")
-	origin := flag.String("origin", "http://shoppie.pie", "origin server URL")
+	origin := flag.String("origin", "http://origin.shoppie.pie", "origin server URL")
 	flag.Parse()
 
 	c := &cdn{origin: *origin, cache: map[string]entry{}}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /reset", c.reset)
-	mux.HandleFunc("GET /", c.serveFile)
+	mux.HandleFunc("POST /admin/reset", c.reset)
+	mux.HandleFunc("GET /", c.serve)
 
 	log.Printf("cdn: listening on %s, origin %s", *addr, *origin)
 	log.Fatal(http.ListenAndServe(*addr, mux))

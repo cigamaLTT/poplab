@@ -2,30 +2,37 @@ x-node: &node
   cap_add: [NET_ADMIN]
   image: poplab
   extra_hosts:
-    - "shoppie.pie:10.10.0.10"
-    - "cdn.shoppie.pie:10.10.0.20"
+    - "shoppie.pie:10.10.0.20"
+    - "origin.shoppie.pie:10.10.0.10"
 
 services:
   origin:
     <<: *node
     build: .
     command: ["origin"]
-    environment: { NAME: origin }
+    entrypoint: ["sh", "/netem/origin.sh"]
     networks: { lab: { ipv4_address: 10.10.0.10 } }
 
   cdn:
     <<: *node
     command: ["cdn"]
-    environment: { NAME: cdn }
+    entrypoint: ["sh", "/netem/cdn.sh"]
     networks: { lab: { ipv4_address: 10.10.0.20 } }
     depends_on: [origin]
 
   client:
     <<: *node
     command: ["sleep", "infinity"]
-    environment: { NAME: client }
+    entrypoint: ["sh", "/netem/client.sh"]
     networks: { lab: { ipv4_address: 10.10.0.100 } }
+    ports: ["5800:5800"]
     depends_on: [cdn]
+
+  browser:
+    image: jlesage/firefox:v26.09.1
+    network_mode: service:client
+    shm_size: 2g
+    depends_on: [client]
 
 networks:
   lab:
