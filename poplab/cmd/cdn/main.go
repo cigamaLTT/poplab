@@ -97,6 +97,7 @@ func main() {
 	addr := flag.String("addr", ":80", "listen address")
 	origin := flag.String("origin", "http://origin.shoppie.pie", "origin server URL")
 	flag.Parse()
+	http.DefaultTransport.(*http.Transport).IdleConnTimeout = 0 // keep connections to the origin open
 
 	c := &cdn{origin: *origin, cache: map[string]entry{}}
 

@@ -12,6 +12,7 @@ services:
     command: ["origin"]
     entrypoint: ["sh", "/netem/origin.sh"]
     networks: { lab: { ipv4_address: 10.10.0.10 } }
+    sysctls: { net.ipv4.tcp_slow_start_after_idle: 0 }
 
   cdn:
     <<: *node
@@ -32,6 +33,8 @@ services:
     image: jlesage/firefox:v26.09.1
     network_mode: service:client
     shm_size: 2g
+    environment:
+      FF_PREF_OFFLINE: "network.manage-offline-status=false"
     depends_on: [client]
 
 networks:
