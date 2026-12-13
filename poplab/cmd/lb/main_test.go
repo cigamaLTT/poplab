@@ -11,6 +11,7 @@ func newLB(load float64) *lb {
 	lb := &lb{load: load, ring: ring.New(100), ips: map[string]string{}, active: map[string]int{}}
 	for _, s := range []string{"cache-1", "cache-2", "cache-3", "cache-4"} {
 		lb.ring.Add(s)
+		lb.ips[s] = "10.0.0.1" // any IP: pick only needs the number of servers
 	}
 	return lb
 }

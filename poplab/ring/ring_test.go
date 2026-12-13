@@ -50,16 +50,23 @@ func TestAddRemove(t *testing.T) {
 	}
 }
 
-// Servers starts with the owner of the key and lists every server exactly once.
-func TestServers(t *testing.T) {
+// FirstFree returns the owner when nobody is busy, another server when the owner is busy,
+// and "" when everyone is busy.
+func TestFirstFree(t *testing.T) {
 	r := New(100)
 	for _, s := range servers(4) {
 		r.Add(s)
 	}
 	for _, k := range keys[:1000] {
-		order := r.Servers(k)
-		if order[0] != r.Lookup(k) || len(order) != 4 {
-			t.Fatalf("%s: order %v, owner %s", k, order, r.Lookup(k))
+		owner := r.Lookup(k)
+		if got := r.FirstFree(k, func(string) bool { return false }); got != owner {
+			t.Fatalf("%s: nobody busy, got %s, want owner %s", k, got, owner)
+		}
+		if got := r.FirstFree(k, func(s string) bool { return s == owner }); got == owner || got == "" {
+			t.Fatalf("%s: owner %s busy, got %q", k, owner, got)
+		}
+		if got := r.FirstFree(k, func(string) bool { return true }); got != "" {
+			t.Fatalf("%s: everyone busy, got %s", k, got)
 		}
 	}
 }

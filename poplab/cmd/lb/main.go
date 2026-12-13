@@ -69,14 +69,12 @@ func (lb *lb) refresh() {
 }
 
 // pick returns the server for a URL and counts one more request in progress on it.
-// It walks the ring clockwise from the URL and takes the first server under the limit,
+// It takes the first server clockwise from the URL that stays under the limit,
 // so a URL normally stays on its owner and only moves when the owner is busy.
 func (lb *lb) pick(uri string) string {
-	servers := lb.ring.Servers(uri)
-
 	lb.mu.Lock()
 	defer lb.mu.Unlock()
-	if len(servers) == 0 {
+	if len(lb.ips) == 0 {
 		return ""
 	}
 
@@ -84,16 +82,12 @@ func (lb *lb) pick(uri string) string {
 	for _, n := range lb.active {
 		total += n
 	}
-	limit := math.Ceil(lb.load * float64(total) / float64(len(servers)))
+	limit := math.Ceil(lb.load * float64(total) / float64(len(lb.ips)))
+	busy := func(s string) bool { return lb.load > 0 && float64(lb.active[s]+1) > limit }
 
-	chosen := servers[0]
-	if lb.load > 0 {
-		for _, s := range servers {
-			if float64(lb.active[s]+1) <= limit {
-				chosen = s
-				break
-			}
-		}
+	chosen := lb.ring.FirstFree(uri, busy)
+	if chosen == "" {
+		chosen = lb.ring.Lookup(uri) // every server is busy: use the owner
 	}
 	lb.active[chosen]++
 	return chosen
