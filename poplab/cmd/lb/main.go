@@ -6,13 +6,17 @@
 package main
 
 import (
+	"crypto/md5"
+	"encoding/binary"
 	"flag"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,6 +26,7 @@ import (
 type lb struct {
 	service string  // Docker service name shared by all cache containers of this PoP, e.g. "cache-hanoi"
 	load    float64 // a server may have at most load × average requests in progress; 0 = no limit
+	mod     bool    // use hash(URL) mod n instead of the ring, to compare
 	ring    *ring.Ring
 
 	mu     sync.Mutex
@@ -85,10 +90,23 @@ func (lb *lb) pick(uri string) string {
 	limit := math.Ceil(lb.load * float64(total) / float64(len(lb.ips)))
 	busy := func(s string) bool { return lb.load > 0 && float64(lb.active[s]+1) > limit }
 
+	if lb.mod {
+		return lb.pickMod(uri)
+	}
 	chosen := lb.ring.FirstFree(uri, busy)
 	if chosen == "" {
 		chosen = lb.ring.Lookup(uri) // every server is busy: use the owner
 	}
+	lb.active[chosen]++
+	return chosen
+}
+
+// pickMod is the naive way: server number hash(URL) mod n, servers sorted by name.
+// Adding or removing one server moves most URLs to another server.
+func (lb *lb) pickMod(uri string) string {
+	names := slices.Sorted(maps.Keys(lb.ips))
+	sum := md5.Sum([]byte(uri))
+	chosen := names[binary.BigEndian.Uint32(sum[:4])%uint32(len(names))]
 	lb.active[chosen]++
 	return chosen
 }
@@ -122,9 +140,10 @@ func main() {
 	service := flag.String("caches", "cache", "Docker service name of the cache servers")
 	points := flag.Int("points", 100, "points per cache server on the ring")
 	load := flag.Float64("load", 1.25, "max requests in progress per server, as a multiple of the average (0 = no limit)")
+	hash := flag.String("hash", "ring", "how URLs are shared: ring (consistent hashing) or mod (hash mod n)")
 	flag.Parse()
 
-	lb := &lb{service: *service, load: *load, ring: ring.New(*points),
+	lb := &lb{service: *service, load: *load, mod: *hash == "mod", ring: ring.New(*points),
 		ips: map[string]string{}, active: map[string]int{}}
 	go func() {
 		for {
@@ -133,6 +152,6 @@ func main() {
 		}
 	}()
 
-	log.Printf("listening on %s, caches = %s, points = %d, load = %.2f", *addr, *service, *points, *load)
+	log.Printf("listening on %s, caches = %s, hash = %s, points = %d, load = %.2f", *addr, *service, *hash, *points, *load)
 	log.Fatal(http.ListenAndServe(*addr, http.HandlerFunc(lb.serve)))
 }
