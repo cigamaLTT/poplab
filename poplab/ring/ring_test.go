@@ -50,6 +50,20 @@ func TestAddRemove(t *testing.T) {
 	}
 }
 
+// Servers starts with the owner of the key and lists every server exactly once.
+func TestServers(t *testing.T) {
+	r := New(100)
+	for _, s := range servers(4) {
+		r.Add(s)
+	}
+	for _, k := range keys[:1000] {
+		order := r.Servers(k)
+		if order[0] != r.Lookup(k) || len(order) != 4 {
+			t.Fatalf("%s: order %v, owner %s", k, order, r.Lookup(k))
+		}
+	}
+}
+
 // Spread prints how evenly keys are shared between 10 servers for each number of points per server.
 // Run with: go test -v -run Spread ./ring
 func TestSpread(t *testing.T) {

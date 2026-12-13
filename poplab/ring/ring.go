@@ -61,6 +61,27 @@ func (r *Ring) Lookup(key string) string {
 	return r.owner[r.points[i]]
 }
 
+// Servers returns every server once, in the order met going clockwise from key's point.
+// The first one is the owner of key (same as Lookup); the next ones are where the key goes
+// if the owner is too busy.
+func (r *Ring) Servers(key string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var order []string
+	servers := len(r.points) / r.copies
+	start, _ := slices.BinarySearch(r.points, hash(key))
+	// Points of different servers are mixed on the ring, so all servers are usually met
+	// after a few dozen points; stop there instead of walking the whole ring.
+	for i := 0; i < len(r.points) && len(order) < servers; i++ {
+		s := r.owner[r.points[(start+i)%len(r.points)]] // % wraps around the circle
+		if !slices.Contains(order, s) {
+			order = append(order, s)
+		}
+	}
+	return order
+}
+
 // hash maps a string to a point on the ring (first 4 bytes of MD5).
 func hash(s string) uint32 {
 	sum := md5.Sum([]byte(s))

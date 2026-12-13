@@ -1,11 +1,14 @@
 // Command lb is the load balancer of one PoP.
 // It sends each URL to one cache server, chosen with consistent hashing (package ring),
 // so every file is stored on only one server of the PoP.
+// A server that already has too many requests in progress is skipped, so one hot URL
+// cannot overload it (consistent hashing with bounded loads, Mirrokni et al. 2018).
 package main
 
 import (
 	"flag"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -17,11 +20,13 @@ import (
 )
 
 type lb struct {
-	service string // Docker service name shared by all cache containers of this PoP, e.g. "cache-hanoi"
+	service string  // Docker service name shared by all cache containers of this PoP, e.g. "cache-hanoi"
+	load    float64 // a server may have at most load × average requests in progress; 0 = no limit
 	ring    *ring.Ring
 
-	mu  sync.Mutex
-	ips map[string]string // container name -> IP
+	mu     sync.Mutex
+	ips    map[string]string // container name -> IP
+	active map[string]int    // container name -> requests in progress
 }
 
 // refresh asks Docker's DNS which cache servers are running and updates the ring.
@@ -63,15 +68,55 @@ func (lb *lb) refresh() {
 	lb.ips = current
 }
 
-func (lb *lb) serve(w http.ResponseWriter, r *http.Request) {
-	name := lb.ring.Lookup(r.URL.RequestURI())
+// pick returns the server for a URL and counts one more request in progress on it.
+// It walks the ring clockwise from the URL and takes the first server under the limit,
+// so a URL normally stays on its owner and only moves when the owner is busy.
+func (lb *lb) pick(uri string) string {
+	servers := lb.ring.Servers(uri)
+
 	lb.mu.Lock()
-	ip := lb.ips[name]
-	lb.mu.Unlock()
-	if ip == "" {
+	defer lb.mu.Unlock()
+	if len(servers) == 0 {
+		return ""
+	}
+
+	total := 1 // this request
+	for _, n := range lb.active {
+		total += n
+	}
+	limit := math.Ceil(lb.load * float64(total) / float64(len(servers)))
+
+	chosen := servers[0]
+	if lb.load > 0 {
+		for _, s := range servers {
+			if float64(lb.active[s]+1) <= limit {
+				chosen = s
+				break
+			}
+		}
+	}
+	lb.active[chosen]++
+	return chosen
+}
+
+// done counts one request less in progress on a server.
+func (lb *lb) done(name string) {
+	lb.mu.Lock()
+	defer lb.mu.Unlock()
+	lb.active[name]--
+}
+
+func (lb *lb) serve(w http.ResponseWriter, r *http.Request) {
+	name := lb.pick(r.URL.RequestURI())
+	if name == "" {
 		http.Error(w, "no cache server", http.StatusServiceUnavailable)
 		return
 	}
+	defer lb.done(name)
+
+	lb.mu.Lock()
+	ip := lb.ips[name]
+	lb.mu.Unlock()
 
 	w.Header().Set("X-Cache-Server", name)
 	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: ip})
@@ -82,9 +127,11 @@ func main() {
 	addr := flag.String("addr", ":80", "listen address")
 	service := flag.String("caches", "cache", "Docker service name of the cache servers")
 	points := flag.Int("points", 100, "points per cache server on the ring")
+	load := flag.Float64("load", 1.25, "max requests in progress per server, as a multiple of the average (0 = no limit)")
 	flag.Parse()
 
-	lb := &lb{service: *service, ring: ring.New(*points), ips: map[string]string{}}
+	lb := &lb{service: *service, load: *load, ring: ring.New(*points),
+		ips: map[string]string{}, active: map[string]int{}}
 	go func() {
 		for {
 			lb.refresh()
@@ -92,6 +139,6 @@ func main() {
 		}
 	}()
 
-	log.Printf("listening on %s, caches = %s, points = %d", *addr, *service, *points)
+	log.Printf("listening on %s, caches = %s, points = %d, load = %.2f", *addr, *service, *points, *load)
 	log.Fatal(http.ListenAndServe(*addr, http.HandlerFunc(lb.serve)))
 }
