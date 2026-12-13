@@ -37,14 +37,15 @@ services:
     deploy: { replicas: 4 }
 
   # Users in Hanoi. Load test, results in ./results:
-  #   docker compose exec bench sh -c 'targets -n 30000 | vegeta attack -rate 500 -duration 60s | vegeta encode -to json > /results/run.json'
+  #   docker compose exec bench sh -c 'targets -n 30000 > /results/urls.txt && k6 run -e RATE=500 -e DURATION=60s --out json=/results/run.json /k6/avatars.js'
+  # Live charts while k6 runs: http://localhost:5665
   bench:
     <<: *node
     command: ["sleep", "infinity"]
-    environment: { NET: 10.0.0.0/24, DELAY: 2.5ms }
+    environment: { NET: 10.0.0.0/24, DELAY: 2.5ms, K6_WEB_DASHBOARD: "true" }
     networks: { backbone: { ipv4_address: 10.0.0.100 } }
     volumes: ["./results:/results"]
-    ports: ["5800:5800"]
+    ports: ["5800:5800", "5665:5665"]
 
   # Firefox inside the bench container's network, open http://localhost:5800
   browser:

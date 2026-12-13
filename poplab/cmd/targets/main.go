@@ -1,6 +1,6 @@
-// Command targets prints a list of avatar requests for the load tool vegeta, one per line:
+// Command targets prints a list of avatar URLs for the load tool k6 (k6/avatars.js), one per line:
 //
-//	GET http://shoppie.pie/avatars/17.svg
+//	http://shoppie.pie/avatars/17.svg
 //
 // Player ids follow a Zipf distribution (a few players are asked for very often).
 // The same seed always prints the same list, so every run sends the same requests in the same order.
@@ -22,6 +22,6 @@ func main() {
 
 	zipf := rand.NewZipf(rand.New(rand.NewSource(*seed)), *s, 1, *players-1)
 	for range *n {
-		fmt.Printf("GET %s/avatars/%d.svg\n", *host, zipf.Uint64())
+		fmt.Printf("%s/avatars/%d.svg\n", *host, zipf.Uint64())
 	}
 }
