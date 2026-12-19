@@ -1,8 +1,8 @@
 // Command report reads one k6 result file (--out json=run.json.gz) and prints one line:
 // hit ratio, requests per cache server, and, if -event is given, how the hit ratio
-// recovered after something happened at that second (a server added, killed, ...).
+// recovered after something happened at that time (a server added, killed, ...).
 //
-//	report -event 60 results/addserver/ring-4/run-1/run.json.gz
+//	report -event 1797600000 results/addserver/ring-4/run-1/run.json.gz
 package main
 
 import (
@@ -30,7 +30,7 @@ type point struct {
 }
 
 func main() {
-	event := flag.Int("event", -1, "second (from the start of the run) when the event happened; -1 = none")
+	event := flag.Int64("event", 0, "unix time of the event (a line of the events file written by experiments/lib.sh); 0 = none")
 	flag.Parse()
 
 	f, err := os.Open(flag.Arg(0))
@@ -70,8 +70,9 @@ func main() {
 
 	fmt.Printf("hit=%.1f%% requests=%d", 100*sum(hits)/sum(total), int(sum(total)))
 	fmt.Printf(" busiest=%.1f%% spread=%.1f%%", busiestShare(perServer), spread(perServer))
-	if *event >= 0 {
-		fmt.Printf(" %s", recovery(hits, total, *event))
+	if *event > 0 {
+		at := int(time.Unix(*event, 0).Sub(start).Seconds()) // second of the run
+		fmt.Printf(" %s", recovery(hits, total, at))
 	}
 	fmt.Println()
 }
