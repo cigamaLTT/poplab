@@ -32,7 +32,7 @@ services:
 
   cache-hanoi:
     <<: *node
-    command: ["edge", "-size", "${CACHE_KB:-1290}"] # 4 x 1290 KB = 20% of all avatars (25.2 MB)
+    command: ["edge", "-size", "${CACHE_KB:-1290}", "-admit", "${ADMIT:-1}"] # 4 x 1290 KB = 20% of all avatars (25.2 MB)
     environment: { NET: 10.9.0.0/24, DELAY: 102.5ms }
     networks: [pop-hanoi, wan]
     deploy: { replicas: 4 }
