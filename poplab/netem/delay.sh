@@ -1,12 +1,19 @@
-# Delays every packet this container sends on the backbone network (10.0.0.0/24)
+# Delays every packet this container sends on the network $NET
 # by $DELAY, half of the round-trip time (same city 5 ms -> 2.5ms, Hanoi - Ashburn 205 ms -> 102.5ms).
 # Then runs the program given in docker-compose.yml.
+# Multi-PoP lab only (world.yml): GW = router to send everything else to,
+# ANYCAST = extra address of an lb, RESOLVER = DNS server of the users.
 set -e
 
 # No way out to the internet: only the lab networks are reachable.
 ip route del default
+[ -n "$GW" ] && ip route add default via "$GW"
+[ -n "$ANYCAST" ] && ip addr add "$ANYCAST/32" dev lo
+[ -n "$RESOLVER" ] && echo "nameserver $RESOLVER" > /etc/resolv.conf
 
-dev=$(ip -o -4 addr show to 10.0.0.0/24 | cut -d' ' -f2)
-tc qdisc add dev "$dev" root netem delay "$DELAY"
+if [ -n "$NET" ]; then
+  dev=$(ip -o -4 addr show to "$NET" | cut -d' ' -f2)
+  tc qdisc add dev "$dev" root netem delay "$DELAY"
+fi
 
 exec "$@"
