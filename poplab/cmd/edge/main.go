@@ -82,17 +82,17 @@ func main() {
 	addr := flag.String("addr", ":80", "listen address")
 	origin := flag.String("origin", "http://origin.shoppie.pie", "origin server URL")
 	dir := flag.String("dir", "/cache", "cache folder")
-	sizeMB := flag.Int64("size", 20, "cache size in MB")
+	sizeKB := flag.Int64("size", 1024, "cache size in KB")
 	admit := flag.Int("admit", 1, "store a file on its 1st or 2nd request")
 	flag.Parse()
 	http.DefaultTransport.(*http.Transport).IdleConnTimeout = 0 // keep connections to the origin open
 
-	c, err := cache.New(*dir, *sizeMB<<20, *admit)
+	c, err := cache.New(*dir, *sizeKB<<10, *admit)
 	if err != nil {
 		log.Fatal(err)
 	}
 	e := &edge{origin: *origin, cache: c}
 
-	log.Printf("edge: listening on %s, origin %s, cache %s %d MB, admit on request %d", *addr, *origin, *dir, *sizeMB, *admit)
+	log.Printf("edge: listening on %s, origin %s, cache %s %d KB, admit on request %d", *addr, *origin, *dir, *sizeKB, *admit)
 	log.Fatal(http.ListenAndServe(*addr, http.HandlerFunc(e.serve)))
 }

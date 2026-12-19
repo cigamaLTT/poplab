@@ -31,13 +31,12 @@ services:
 
   cache-hanoi:
     <<: *node
-    command: ["edge", "-size", "5"]
+    command: ["edge", "-size", "1290"] # 4 x 1290 KB = 20% of all avatars (25.2 MB)
     environment: { NET: 10.9.0.0/24, DELAY: 102.5ms }
     networks: [pop-hanoi, wan]
     deploy: { replicas: 4 }
 
-  # Users in Hanoi. Load test, results in ./results:
-  #   docker compose exec bench sh -c 'targets -n 30000 > /results/urls.txt && k6 run -e RATE=500 -e DURATION=60s --out json=/results/run.json /k6/avatars.js'
+  # Users in Hanoi. One measured run: experiments/baseline.sh
   # Live charts while k6 runs: http://localhost:5665
   bench:
     <<: *node
