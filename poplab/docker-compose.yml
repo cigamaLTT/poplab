@@ -23,7 +23,8 @@ services:
 
   lb-hanoi:
     <<: *node
-    command: ["lb", "-caches", "cache-hanoi"]
+    # Settings of the experiments (experiments/lib.sh); defaults when run by hand.
+    command: ["lb", "-caches", "cache-hanoi", "-hash", "${HASH:-ring}", "-load", "${LOAD:-1.25}", "-points", "${POINTS:-100}"]
     environment: { NET: 10.0.0.0/24, DELAY: 2.5ms }
     networks:
       backbone: { ipv4_address: 10.0.0.20 }
@@ -31,12 +32,12 @@ services:
 
   cache-hanoi:
     <<: *node
-    command: ["edge", "-size", "1290"] # 4 x 1290 KB = 20% of all avatars (25.2 MB)
+    command: ["edge", "-size", "${CACHE_KB:-1290}"] # 4 x 1290 KB = 20% of all avatars (25.2 MB)
     environment: { NET: 10.9.0.0/24, DELAY: 102.5ms }
     networks: [pop-hanoi, wan]
     deploy: { replicas: 4 }
 
-  # Users in Hanoi. One measured run: experiments/baseline.sh
+  # Users in Hanoi. Measured runs: experiments/*.sh
   # Live charts while k6 runs: http://localhost:5665
   bench:
     <<: *node
