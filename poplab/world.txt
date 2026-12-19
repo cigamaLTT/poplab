@@ -1,0 +1,48 @@
+# The world of the multi-PoP lab: read by cmd/gencompose (containers, delays, BGP) and cmd/dns.
+# Delays come from great-circle distance: RTT = 2 x km / 200 x 1.5 (+ 5 ms for a user's last mile).
+#
+#   origin NAME LAT LON    the shop's own server
+#   pop    NAME LAT LON    a PoP, and the local ISP of that city that it connects to
+#   link   CITY CITY       a cable between the ISPs of two PoP cities
+#   user   NAME LAT LON    a group of users; they connect to the ISP of the nearest PoP city
+
+origin ashburn 39.04 -77.49
+
+pop hanoi        21.03  105.85
+pop hongkong     22.32  114.17
+pop tokyo        35.68  139.69
+pop singapore     1.35  103.82
+pop mumbai       19.08   72.88
+pop sydney      -33.87  151.21
+pop frankfurt    50.11    8.68
+pop london       51.51   -0.13
+pop johannesburg -26.20  28.05
+pop saopaulo    -23.55  -46.63
+pop ashburn      39.04  -77.49
+pop losangeles   34.05 -118.24
+
+link hanoi hongkong
+link hanoi singapore
+link hongkong tokyo
+link hongkong singapore
+link singapore mumbai
+link singapore sydney
+link tokyo losangeles
+link sydney losangeles
+link mumbai frankfurt
+link mumbai johannesburg
+link frankfurt london
+link london ashburn
+link johannesburg london
+link johannesburg saopaulo
+link saopaulo ashburn
+link ashburn losangeles
+
+user hanoi        21.03  105.85
+user bangkok      13.76  100.50
+user seoul        37.57  126.98
+user delhi        28.61   77.21
+user paris        48.86    2.35
+user newyork      40.71  -74.01
+user mexicocity   19.43  -99.13
+user buenosaires -34.60  -58.38
