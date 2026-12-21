@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -31,6 +32,7 @@ type point struct {
 
 func main() {
 	event := flag.Int64("event", 0, "unix time of the event (a line of the events file written by experiments/lib.sh); 0 = none")
+	base := flag.Int64("base", 0, "unix time whose 30 s before are the normal hit ratio to come back to; 0 = the event")
 	flag.Parse()
 
 	f, err := os.Open(flag.Arg(0))
@@ -72,16 +74,20 @@ func main() {
 	fmt.Printf(" busiest=%.1f%% spread=%.1f%%", busiestShare(perServer), spread(perServer))
 	if *event > 0 {
 		at := int(time.Unix(*event, 0).Sub(start).Seconds()) // second of the run
-		fmt.Printf(" %s", recovery(hits, total, at))
+		from := at
+		if *base > 0 {
+			from = int(time.Unix(*base, 0).Sub(start).Seconds())
+		}
+		fmt.Printf(" %s", recovery(hits, total, from, at))
 	}
 	fmt.Println()
 }
 
-// recovery compares the 30 s before the event with what follows: how many seconds until the
-// 5-second hit ratio is back within 1 point of before, and how many extra requests went to the origin
-// in the 60 s after the event.
-func recovery(hits, total []float64, event int) string {
-	before := sum(hits[event-30:event]) / sum(total[event-30:event])
+// recovery compares the 30 s before base (normally the event itself) with what follows the event:
+// how many seconds until the 5-second hit ratio is back within 1 point of before, and how many extra
+// requests went to the origin in the 60 s after the event.
+func recovery(hits, total []float64, base, event int) string {
+	before := sum(hits[base-30:base]) / sum(total[base-30:base])
 	back := -1
 	for s := event; s+5 <= len(total); s++ {
 		if sum(hits[s:s+5])/sum(total[s:s+5]) >= before-0.01 {
@@ -97,13 +103,11 @@ func recovery(hits, total []float64, event int) string {
 
 // busiestShare is the share of all requests answered by the busiest cache server.
 func busiestShare(perServer map[string]int) float64 {
-	var counts []int
 	all := 0
 	for _, n := range perServer {
-		counts = append(counts, n)
 		all += n
 	}
-	return 100 * float64(slices.Max(counts)) / float64(all)
+	return 100 * float64(slices.Max(slices.Collect(maps.Values(perServer)))) / float64(all)
 }
 
 // spread is the standard deviation of requests per server, as a percentage of the mean.

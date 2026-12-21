@@ -4,6 +4,7 @@
 // A server that already got too many requests this second is skipped, so one hot URL
 // cannot overload it (consistent hashing with bounded loads, Mirrokni et al. 2018).
 // A server that cannot be reached is taken off the ring at once and the request goes to the next one.
+// GET /health answers how many requests the PoP got last second (for the DNS server and the PoP router).
 package main
 
 import (
@@ -18,6 +19,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -25,14 +27,17 @@ import (
 )
 
 type lb struct {
-	service string  // Docker service name shared by all cache containers of this PoP, e.g. "cache-hanoi"
-	load    float64 // a server may get at most load × the average requests per second; 0 = no limit
-	mod     bool    // use hash(URL) mod n instead of the ring, to compare
-	ring    *ring.Ring
+	pop      string  // PoP name, sent back in X-PoP
+	capacity int     // requests per second the PoP can answer; more get 503 (0 = no limit)
+	service  string  // Docker service name shared by all cache containers of this PoP, e.g. "cache-hanoi"
+	load     float64 // a server may get at most load × the average requests per second; 0 = no limit
+	mod      bool    // use hash(URL) mod n instead of the ring, to compare
+	ring     *ring.Ring
 
 	mu    sync.Mutex
 	ips   map[string]string // container name -> IP
 	count map[string]int    // container name -> requests sent to it this second
+	now   int               // requests sent to all servers this second
 	last  int               // requests sent to all servers in the previous second
 }
 
@@ -90,11 +95,21 @@ func (lb *lb) drop(name string) {
 func (lb *lb) tick() {
 	lb.mu.Lock()
 	defer lb.mu.Unlock()
-	lb.last = 0
-	for _, n := range lb.count {
-		lb.last += n
-	}
+	lb.last, lb.now = lb.now, 0
 	clear(lb.count)
+}
+
+// full reports whether the PoP already answered as many requests as it can this second.
+func (lb *lb) full() bool {
+	lb.mu.Lock()
+	defer lb.mu.Unlock()
+	return lb.capacity > 0 && lb.now >= lb.capacity
+}
+
+func (lb *lb) health(w http.ResponseWriter, r *http.Request) {
+	lb.mu.Lock()
+	defer lb.mu.Unlock()
+	w.Write([]byte(strconv.Itoa(lb.last)))
 }
 
 // pick returns the server for a URL and counts one more request on it this second.
@@ -109,17 +124,19 @@ func (lb *lb) pick(uri string) string {
 		return ""
 	}
 
-	// e.g. 300 requests last second, 4 servers, load 1.25: at most 93.75 requests per server this second
-	limit := lb.load * float64(lb.last) / float64(len(lb.ips))
-	busy := func(s string) bool { return lb.load > 0 && float64(lb.count[s]+1) > limit }
-
 	var chosen string
 	if lb.mod {
 		chosen = lb.pickMod(uri)
-	} else if chosen = lb.ring.FirstFree(uri, busy); chosen == "" {
-		chosen = lb.ring.Lookup(uri) // every server is busy (or no requests last second): use the owner
+	} else {
+		// e.g. 300 requests last second, 4 servers, load 1.25: at most 93.75 requests per server this second
+		limit := lb.load * float64(lb.last) / float64(len(lb.ips))
+		busy := func(s string) bool { return lb.load > 0 && float64(lb.count[s]+1) > limit }
+		if chosen = lb.ring.FirstFree(uri, busy); chosen == "" {
+			chosen = lb.ring.Lookup(uri) // every server is busy (or no requests last second): use the owner
+		}
 	}
 	lb.count[chosen]++
+	lb.now++
 	return chosen
 }
 
@@ -136,6 +153,11 @@ func (lb *lb) pickMod(uri string) string {
 // the next server, which is the new owner of the URL. Nothing was sent to the user yet, so the
 // user only waits up to 1 s more instead of getting an error.
 func (lb *lb) serve(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-PoP", lb.pop)
+	if lb.full() {
+		http.Error(w, "PoP overloaded", http.StatusServiceUnavailable)
+		return
+	}
 	for {
 		name := lb.pick(r.URL.RequestURI())
 		if name == "" {
@@ -167,16 +189,18 @@ func (lb *lb) serve(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	addr := flag.String("addr", ":80", "listen address")
+	pop := flag.String("pop", "hanoi", "name of this PoP")
+	capacity := flag.Int("capacity", 0, "requests per second the PoP can answer, more get 503 (0 = no limit)")
 	service := flag.String("caches", "cache", "Docker service name of the cache servers")
 	points := flag.Int("points", 100, "points per cache server on the ring")
-	load := flag.Float64("load", 1.25, "max requests in progress per server, as a multiple of the average (0 = no limit)")
+	load := flag.Float64("load", 1.25, "max requests per server each second, as a multiple of the average (0 = no limit)")
 	hash := flag.String("hash", "ring", "how URLs are shared: ring (consistent hashing) or mod (hash mod n)")
 	flag.Parse()
 
 	// A live server in the same Docker network answers in well under 1 ms; no answer in 1 s = down.
 	http.DefaultTransport.(*http.Transport).DialContext = (&net.Dialer{Timeout: time.Second}).DialContext
 
-	lb := &lb{service: *service, load: *load, mod: *hash == "mod", ring: ring.New(*points),
+	lb := &lb{pop: *pop, capacity: *capacity, service: *service, load: *load, mod: *hash == "mod", ring: ring.New(*points),
 		ips: map[string]string{}, count: map[string]int{}}
 	go func() {
 		for {
@@ -190,6 +214,9 @@ func main() {
 		}
 	}()
 
-	log.Printf("listening on %s, caches = %s, hash = %s, points = %d, load = %.2f", *addr, *service, *hash, *points, *load)
-	log.Fatal(http.ListenAndServe(*addr, http.HandlerFunc(lb.serve)))
+	http.HandleFunc("/health", lb.health)
+	http.HandleFunc("/", lb.serve)
+	log.Printf("PoP %s listening on %s, capacity = %d/s, caches = %s, hash = %s, points = %d, load = %.2f",
+		*pop, *addr, *capacity, *service, *hash, *points, *load)
+	log.Fatal(http.ListenAndServe(*addr, nil))
 }
