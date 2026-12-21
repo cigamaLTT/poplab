@@ -5,13 +5,13 @@
 //
 //	-mode anycast  always the anycast address: the users' ISPs pick the PoP with BGP
 //	-mode nearest  the nearest PoP that passes its health check
-//	-mode load     the same, but while that PoP is busy, half of the users go to the next one
+//	-mode load     the same, but while that PoP is busy, the answer also has the next one
+//	               (the user's resolver picks one of the two at random)
 //
 // A health check asks every PoP's lb for /health each second: no answer twice in a row = down.
 package main
 
 import (
-	"encoding/binary"
 	"flag"
 	"io"
 	"log"
@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"poplab/world"
 )
@@ -68,8 +70,18 @@ func (s *server) check(p int) {
 	}
 }
 
-// choose returns the addresses to give a user group.
+// choose returns the addresses to give a user group, and logs the answer.
 func (s *server) choose(user int) []string {
+	ips := s.pick(user)
+	name := "?"
+	if user >= 0 {
+		name = s.world.Users[user].Name
+	}
+	log.Printf("QUERY from %s -> %v", name, ips)
+	return ips
+}
+
+func (s *server) pick(user int) []string {
 	if s.mode == "anycast" || user < 0 {
 		return []string{world.Anycast}
 	}
@@ -92,41 +104,31 @@ func (s *server) choose(user int) []string {
 }
 
 // answer builds the reply to one DNS query: the question copied back, plus one A record per
-// address when the query asks for A (type 1). Any other type gets no records.
+// address when the query asks for A (an IPv4 address). Any other type gets no records.
 func (s *server) answer(query []byte, user int) []byte {
-	// Header (12 bytes), then the name as labels ending with a 0 byte, then type and class.
-	end := 12
-	for end < len(query) && query[end] != 0 {
-		end += 1 + int(query[end])
-	}
-	end += 5
-	if len(query) < 12 || end > len(query) {
+	var p dnsmessage.Parser
+	h, err := p.Start(query)
+	if err != nil {
 		return nil
 	}
-	qtype := binary.BigEndian.Uint16(query[end-4:])
-
-	var ips []string
-	if qtype == 1 {
-		ips = s.choose(user)
+	q, err := p.Question()
+	if err != nil {
+		return nil
 	}
-	reply := append([]byte{}, query[:end]...)
-	reply[2] = 0x84 | query[2]&1 // response, authoritative, keep "recursion desired"
-	reply[3] = 0                 // no error
-	binary.BigEndian.PutUint16(reply[6:], uint16(len(ips)))
-	binary.BigEndian.PutUint16(reply[8:], 0)
-	binary.BigEndian.PutUint16(reply[10:], 0)
-	for _, ip := range ips {
-		reply = append(reply, 0xc0, 12, 0, 1, 0, 1) // name = the one in the question, type A, class IN
-		reply = binary.BigEndian.AppendUint32(reply, s.ttl)
-		reply = append(reply, 0, 4)
-		reply = append(reply, netip.MustParseAddr(ip).AsSlice()...)
-	}
-	if qtype == 1 {
-		name := "?"
-		if user >= 0 {
-			name = s.world.Users[user].Name
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{
+		ID: h.ID, Response: true, Authoritative: true, RecursionDesired: h.RecursionDesired})
+	b.StartQuestions()
+	b.Question(q)
+	b.StartAnswers()
+	if q.Type == dnsmessage.TypeA {
+		for _, ip := range s.choose(user) {
+			b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: s.ttl},
+				dnsmessage.AResource{A: netip.MustParseAddr(ip).As4()})
 		}
-		log.Printf("QUERY from %s -> %v", name, ips)
+	}
+	reply, err := b.Finish()
+	if err != nil {
+		return nil
 	}
 	return reply
 }
@@ -157,23 +159,23 @@ func main() {
 		}
 	}()
 
-	conn, err := net.ListenPacket("udp", ":53")
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: 53})
 	if err != nil {
 		log.Fatal(err)
 	}
 	log.Printf("DNS: mode %s, TTL %d s, PoP capacity %d/s", *mode, *ttl, *capacity)
 	buf := make([]byte, 512)
 	for {
-		n, from, err := conn.ReadFrom(buf)
+		n, from, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			continue
 		}
-		user, ok := users[from.(*net.UDPAddr).IP.String()]
+		user, ok := users[from.IP.String()]
 		if !ok {
 			user = -1
 		}
 		if reply := s.answer(buf[:n], user); reply != nil {
-			conn.WriteTo(reply, from)
+			conn.WriteToUDP(reply, from)
 		}
 	}
 }
