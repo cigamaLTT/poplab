@@ -1,11 +1,14 @@
 // Package cache stores files on disk with a size limit.
 // The index (key -> size, expiry, last use) is kept in memory; file contents are on disk.
 // When the cache is full, the least recently used file is removed (LRU).
+// Each file starts with one line "<expiry unix time> <key>", so the index can be rebuilt after a restart.
 package cache
 
 import (
+	"bytes"
 	"crypto/md5"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -32,14 +35,40 @@ type Cache struct {
 	tick  int
 }
 
-// New starts with an empty cache in dir.
+// New opens the cache in dir and loads the files already there (left by an earlier run).
 func New(dir string, maxBytes int64, admit int) (*Cache, error) {
-	os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	return &Cache{dir: dir, maxBytes: maxBytes, admit: admit,
-		index: map[string]*entry{}, seen: map[string]bool{}}, nil
+	c := &Cache{dir: dir, maxBytes: maxBytes, admit: admit,
+		index: map[string]*entry{}, seen: map[string]bool{}}
+
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		c.load(filepath.Join(dir, f.Name()))
+	}
+	return c, nil
+}
+
+// load adds one file from disk to the index; expired or unreadable files are deleted.
+// lastUse stays 0, so loaded files are the first to go when the cache is full.
+func (c *Cache) load(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	header, body, _ := bytes.Cut(data, []byte("\n"))
+	var expires int64
+	var key string
+	if _, err := fmt.Sscan(string(header), &expires, &key); err != nil || time.Now().Unix() > expires {
+		os.Remove(path)
+		return
+	}
+	c.index[key] = &entry{size: int64(len(body)), expires: time.Unix(expires, 0)}
+	c.used += int64(len(body))
 }
 
 // Get returns the stored file for key, or false if it is missing or expired.
@@ -62,7 +91,8 @@ func (c *Cache) Get(key string) ([]byte, bool) {
 	}
 	c.tick++
 	e.lastUse = c.tick
-	return data, true
+	_, body, _ := bytes.Cut(data, []byte("\n")) // skip the header line
+	return body, true
 }
 
 // Put stores data for key for ttl, removing least recently used files to make room.
@@ -83,12 +113,15 @@ func (c *Cache) Put(key string, data []byte, ttl time.Duration) error {
 	for c.used+size > c.maxBytes {
 		c.remove(c.oldest())
 	}
-	if err := os.WriteFile(c.path(key), data, 0o644); err != nil {
+	expires := time.Now().Add(ttl)
+	header := fmt.Sprintf("%d %s\n", expires.Unix(), key)
+	if err := os.WriteFile(c.path(key), append([]byte(header), data...), 0o644); err != nil {
 		return err
 	}
 	c.tick++
-	c.index[key] = &entry{size: size, expires: time.Now().Add(ttl), lastUse: c.tick}
+	c.index[key] = &entry{size: size, expires: expires, lastUse: c.tick}
 	c.used += size
+	delete(c.seen, key) // once removed from the cache, it must be asked twice again
 	return nil
 }
 
