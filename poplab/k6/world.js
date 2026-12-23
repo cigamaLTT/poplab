@@ -5,13 +5,15 @@
 //   k6 run -e RATE=40 -e DURATION=120s -e OFFSET=0 -e TTL=30 --out json=/results/x.json.gz /k6/world.js
 import http from 'k6/http';
 import exec from 'k6/execution';
-import { Rate } from 'k6/metrics';
+import { Rate, Trend } from 'k6/metrics';
 import { SharedArray } from 'k6/data';
 
 const urls = new SharedArray('urls', () => open('/results/urls.txt').split('\n').filter((line) => line !== ''));
 const offset = Number(__ENV.OFFSET || 0);
 
 const cacheHit = new Rate('cache_hit');
+// One sample per request for cmd/worldreport: time the user waited (DNS, connecting, answer), with the PoP, status and HIT/MISS as tags.
+const request = new Trend('request', true);
 
 export const options = {
   dns: { ttl: `${__ENV.TTL || 30}s`, select: 'random', policy: 'onlyIPv4' },
@@ -31,7 +33,11 @@ export const options = {
 export default function () {
   const url = urls[(offset + exec.scenario.iterationInTest) % urls.length];
   // A dead PoP that nobody has noticed yet does not answer at all: give up after 5 s.
+  const start = Date.now();
   const res = http.get(url, { timeout: '5s' });
+  // k6's own res.timings.duration leaves out DNS and connecting, and is 0 for a failed request.
+  const waited = Date.now() - start;
   const tags = { pop: res.headers['X-Pop'] || 'none', server: res.headers['X-Cache-Server'] || 'none' };
   cacheHit.add(res.headers['X-Cache'] === 'HIT', tags);
+  request.add(waited, { pop: tags.pop, status: String(res.status), cache: res.headers['X-Cache'] || 'none' });
 }

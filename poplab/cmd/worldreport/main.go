@@ -6,7 +6,7 @@
 // requests, errors (status not 200), latency p50/p95/p99 of the good answers, hit ratio,
 // requests that went to the origin (MISS), and the share of each PoP.
 // With -dead, it also says how long the users of that PoP took to move: from the start of the
-// window to the first good answer from another PoP, and to the last error.
+// window until the first good answer from another PoP arrives, and until the last error.
 package main
 
 import (
@@ -42,6 +42,11 @@ type request struct {
 	ms                       float64
 }
 
+// userOf is the user group of a result file: user-hanoi.json.gz -> hanoi.
+func userOf(file string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "user-"), ".json.gz")
+}
+
 func read(file string) []request {
 	f, err := os.Open(file)
 	if err != nil {
@@ -52,7 +57,7 @@ func read(file string) []request {
 	if err != nil {
 		log.Fatal(err)
 	}
-	user := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), "user-"), ".json.gz")
+	user := userOf(file)
 	var out []request
 	lines := bufio.NewScanner(gz)
 	lines.Buffer(nil, 1<<20)
@@ -79,12 +84,15 @@ func main() {
 	from := flag.Int64("from", 0, "unix time: start of the window")
 	to := flag.Int64("to", 0, "unix time: end of the window (0 = end of the run)")
 	dead := flag.String("dead", "", "PoP that stopped at -from: measure how long its users took to move")
+	only := flag.String("users", "", "count only these user groups, e.g. hanoi,bangkok (default all)")
 	flag.Parse()
 
 	files, _ := filepath.Glob(filepath.Join(flag.Arg(0), "user-*.json.gz"))
 	var all []request
 	for _, f := range files {
-		all = append(all, read(f)...)
+		if *only == "" || slices.Contains(strings.Split(*only, ","), userOf(f)) {
+			all = append(all, read(f)...)
+		}
 	}
 	start, end := time.Unix(*from, 0), time.Unix(*to, 0)
 
@@ -131,14 +139,15 @@ func main() {
 				users[r.user] = true
 			}
 		}
-		firstOK, lastError, moved := -1.0, -1.0, 0
+		firstOK, lastError := -1.0, -1.0
 		for _, r := range inWindow {
 			if !users[r.user] {
 				continue
 			}
-			s := r.start.Sub(start).Seconds()
+			// When the user got the answer (or gave up), not when the request was sent: a request
+			// can wait up to 5 s for the network to move.
+			s := r.start.Sub(start).Seconds() + r.ms/1000
 			if r.status == "200" && r.pop != *dead {
-				moved++
 				if firstOK < 0 || s < firstOK {
 					firstOK = s
 				}
