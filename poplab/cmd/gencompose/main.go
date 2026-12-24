@@ -54,8 +54,8 @@ services:
     networks: { dns: { ipv4_address: %s } }
 `, world.WAN, world.DNSNet, world.DNS)
 
-	// BGP timers of every router: keepalive, hold time, MRAI, BFD on/off.
-	timers := `KEEPALIVE: ${KEEPALIVE:-60}, HOLD: ${HOLD:-180}, MRAI: ${MRAI:-0}, BFD: ${BFD:-0}`
+	// BGP timers of every router: keepalive, hold time, MRAI, BFD on/off, lost BFD packets before a neighbor is dead.
+	timers := `KEEPALIVE: "${KEEPALIVE:-60}", HOLD: "${HOLD:-180}", MRAI: "${MRAI:-0}", BFD: "${BFD:-0}", BFD_LOST: "${BFD_LOST:-3}"`
 
 	for p, pop := range w.Pops {
 		// The city's ISP: one network to the PoP, one per cable, one per user group, and the DNS server's.

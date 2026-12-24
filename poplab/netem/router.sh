@@ -4,8 +4,11 @@
 #   DELAYS          "network=delay ...": delay of the packets sent on each network (half of the cable's RTT)
 #   LB, ANYCAST     PoP routers only: the anycast address is announced while the lb answers /health
 #   KEEPALIVE, HOLD, MRAI, BFD   BGP timers of the experiments
+#   BFD_LOST        BFD packets lost in a row before a neighbor is dead
 set -e
 ip route del default || true
+# Paths can differ in each direction (like on the internet): do not drop packets that come back another way.
+for f in /proc/sys/net/ipv4/conf/*/rp_filter; do echo 0 > "$f"; done
 
 for d in $DELAYS; do
   dev=$(ip -o -4 addr show to "${d%=*}" | cut -d' ' -f2)
@@ -13,24 +16,31 @@ for d in $DELAYS; do
 done
 
 sed -i 's/^bgpd=no/bgpd=yes/; s/^bfdd=no/bfdd=yes/' /etc/frr/daemons
-{
-  echo "frr defaults traditional"
-  echo "hostname $(hostname)"
-  echo "router bgp $AS"
-  echo " bgp router-id $ID"
-  echo " no bgp ebgp-requires-policy"
-  echo " timers bgp $KEEPALIVE $HOLD"
-  for n in $NEIGHBORS; do
-    echo " neighbor ${n%:*} remote-as ${n#*:}"
-    echo " neighbor ${n%:*} timers connect 5"
-    echo " neighbor ${n%:*} advertisement-interval $MRAI"
-    if [ "$BFD" = 1 ]; then echo " neighbor ${n%:*} bfd"; fi
-  done
-  echo " address-family ipv4 unicast"
-  echo "  redistribute connected"
-  echo "  redistribute static"
-  echo " exit-address-family"
-} > /etc/frr/frr.conf
+cat > /etc/frr/frr.conf <<EOF
+frr defaults traditional
+hostname $(hostname)
+bfd
+ profile lab
+  detect-multiplier $BFD_LOST
+router bgp $AS
+ bgp router-id $ID
+ no bgp ebgp-requires-policy
+ timers bgp $KEEPALIVE $HOLD
+ address-family ipv4 unicast
+  redistribute connected
+  redistribute static
+ exit-address-family
+EOF
+for n in $NEIGHBORS; do # 10.13.1.2:64601
+  ip=${n%:*}            # 10.13.1.2
+  as=${n#*:}            # 64601
+  cat >> /etc/frr/frr.conf <<EOF
+ neighbor $ip remote-as $as
+ neighbor $ip timers connect 5
+ neighbor $ip advertisement-interval $MRAI
+EOF
+  if [ "$BFD" = 1 ]; then printf " neighbor $ip bfd\n neighbor $ip bfd profile lab\n" >> /etc/frr/frr.conf; fi
+done
 
 # Health check of the PoP's lb: the anycast route exists only while the lb answers.
 if [ -n "$LB" ]; then
