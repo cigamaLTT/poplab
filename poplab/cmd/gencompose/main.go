@@ -1,6 +1,6 @@
-// Command gencompose reads world.txt and prints the docker compose file of the whole lab:
+// Command gencompose reads a world file and prints the docker compose file of the whole lab:
 //
-//	go run ./cmd/gencompose > world.yml && docker compose -f world.yml up -d
+//	go run ./cmd/gencompose world.txt > world.yml && docker compose -f world.yml up -d
 //
 // Every PoP city has an ISP router (its own AS) and a PoP router (AS 65000, the CDN), both FRR.
 // ISPs are linked as in world.txt; user groups connect to the ISP of the nearest PoP city.
@@ -11,18 +11,23 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 	"strings"
 
 	"poplab/world"
 )
 
 func main() {
-	w, err := world.Read("world.txt")
+	file := "world.txt"
+	if len(os.Args) > 1 {
+		file = os.Args[1]
+	}
+	w, err := world.Read(file)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	fmt.Printf(`# Made by cmd/gencompose from world.txt, do not edit.
+	fmt.Printf(`# Made by cmd/gencompose from %s, do not edit.
 name: world
 
 x-node: &node
@@ -50,9 +55,9 @@ services:
     <<: *node
     command: ["dns", "-mode", "${MODE:-nearest}", "-ttl", "${TTL:-30}", "-capacity", "${CAPACITY:-250}"]
     environment: { GW: %s.2 }
-    volumes: ["./world.txt:/world.txt:ro"]
+    volumes: ["./%s:/world.txt:ro"]
     networks: { dns: { ipv4_address: %s } }
-`, world.WAN, world.DNSNet, world.DNS)
+`, file, world.WAN, world.DNSNet, file, world.DNS)
 
 	// BGP timers of every router: keepalive, hold time, MRAI, BFD on/off, lost BFD packets before a neighbor is dead.
 	timers := `KEEPALIVE: "${KEEPALIVE:-60}", HOLD: "${HOLD:-180}", MRAI: "${MRAI:-0}", BFD: "${BFD:-0}", BFD_LOST: "${BFD_LOST:-3}"`
