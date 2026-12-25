@@ -130,3 +130,24 @@ func stdDevPercent(count map[string]int, n int) float64 {
 	}
 	return 100 * math.Sqrt(sum/float64(n)) / mean
 }
+
+// Where the first ten avatars go with 4 and with 5 servers, one point per server.
+func TestTenImages(t *testing.T) {
+	r := New(1)
+	add := func(n int) { r.Add(fmt.Sprintf("poplab-cache-hanoi-%d.poplab_pop-hanoi.", n)) } // as Docker names them
+	for n := range 4 {
+		add(n + 1)
+	}
+	keys := []string{}
+	before := map[string]string{}
+	for i := range 10 {
+		key := fmt.Sprintf("/avatars/%d.svg", i)
+		keys = append(keys, key)
+		before[key] = r.Lookup(key)
+	}
+	add(5)
+	for _, key := range keys {
+		t.Logf("%s mod n: %d -> %d, ring: %c -> %c",
+			key, hash(key)%4+1, hash(key)%5+1, before[key][19], r.Lookup(key)[19])
+	}
+}
