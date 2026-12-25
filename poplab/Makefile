@@ -12,6 +12,8 @@ T = 180
 DASH = true
 
 help:
+	@echo "quick:     hit page disk dns bgp bfd ping  cache-off cache-on  lb-off lb-on  unplug plug  reset"
+	@echo "short:     power busy busy-load cable add"
 	@echo "one PoP:   normal add-ring add-mod kill-keep kill-new origin-down"
 	@echo "           points-1 points-10 points-100 points-1000  admit-1 admit-2  load-0 load-1.25 load-2"
 	@echo "many PoPs: world hot-anycast hot-nearest hot-load"
@@ -74,6 +76,8 @@ points-% admit-% load-%:
 
 export MODE = nearest
 export TTL = 30
+export BFD ?= 1
+export BFD_LOST ?= 6
 W = docker compose -f world.yml
 # Start what died or has new settings, with a new Hanoi PoP; then wait for BGP and the health checks.
 WRESET = $(W) up -d && $(W) up -d --force-recreate isp-hanoi pop-hanoi lb-hanoi cache-hanoi && \
@@ -101,7 +105,7 @@ hot-%:
 off-hold180 off-hold9 off-bfd flaky-hold9 flaky-bfd lb-dead: export MODE = anycast
 off-hold9 flaky-hold9: export KEEPALIVE = 3
 off-hold9 flaky-hold9: export HOLD = 9
-off-bfd flaky-bfd: export BFD = 1
+off-hold180 off-hold9 flaky-hold9: export BFD = 0
 off-hold180: T = 300
 off-dns5: export TTL = 5
 off-dns300: export TTL = 300
@@ -127,6 +131,87 @@ lb-dead:
 	$(WRESET)
 	(sleep $(AT); docker kill world-lb-hanoi-1; echo "`date +%T` Hanoi lb KILLED") & \
 	trap "kill $$! 2> /dev/null" EXIT; $(WK6)
+
+# ---- quick look at the running multi-PoP lab, no load ----
+
+IMG := $(shell shuf -i 0-4999 -n 1)
+GET = docker exec world-user-hanoi-1 curl -si http://shoppie.pie
+SHOW = | grep -E 'X-|Cache-Control'
+
+# The same picture twice: MISS, then HIT.
+hit:
+	$(GET)/avatars/$(IMG).svg $(SHOW)
+	$(GET)/avatars/$(IMG).svg $(SHOW)
+
+page:
+	$(GET)/leaderboard $(SHOW)
+
+disk:
+	docker exec world-cache-hanoi-1 sh -c 'head -qn1 /cache/* | tail -5'
+	docker exec world-cache-hanoi-2 sh -c 'head -qn1 /cache/* | tail -5'
+
+dns:
+	docker exec world-user-hanoi-1 nslookup shoppie.pie | grep 'Address: '
+	docker exec world-user-seoul-1 nslookup shoppie.pie | grep 'Address: '
+
+bgp:
+	docker exec world-isp-hanoi-1 vtysh -c 'show bgp ipv4 unicast 10.255.0.1' 2> /dev/null
+
+bfd:
+	docker exec world-isp-hanoi-1 vtysh -c 'show bfd peer 10.13.1.3' 2> /dev/null
+
+ping:
+	docker exec world-isp-hanoi-1 ping -c 3 10.12.1.3
+
+# Picture 11 belongs to server 2. While it is off server 1 answers; back on, it still has the file on disk.
+cache-off:
+	$(GET)/avatars/11.svg $(SHOW)
+	docker kill world-cache-hanoi-2
+	$(GET)/avatars/11.svg $(SHOW)
+
+cache-on:
+	docker start world-cache-hanoi-2
+	sleep 4
+	$(GET)/avatars/11.svg $(SHOW)
+
+# Without the Hanoi PoP, DNS and anycast send Bangkok to different PoPs.
+lb-off:
+	docker kill world-lb-hanoi-1
+	sleep 4
+	docker exec world-user-bangkok-1 curl -si http://shoppie.pie/avatars/11.svg | grep X-Pop
+	docker exec world-user-bangkok-1 curl -si http://10.255.0.1/avatars/11.svg | grep X-Pop
+
+lb-on:
+	docker start world-lb-hanoi-1
+	sleep 6
+	docker exec world-user-bangkok-1 curl -si http://shoppie.pie/avatars/11.svg | grep X-Pop
+
+# The cable between the Hanoi PoP and its ISP, pulled out and put back.
+unplug:
+	docker network disconnect world_edge-hanoi world-pop-hanoi-1
+plug:
+	docker network connect --ip 10.13.1.3 world_edge-hanoi world-pop-hanoi-1
+
+# Back to the start: DNS mode, nothing dead, empty caches in Hanoi.
+reset:
+	docker compose --progress quiet -f world.yml up -d
+	docker compose --progress quiet -f world.yml up -d --force-recreate lb-hanoi cache-hanoi
+	sleep 6
+	docker exec world-user-hanoi-1 nslookup shoppie.pie | grep 'Address: '
+
+# ---- the scenarios above, shortened for a live demo ----
+
+power:
+	$(MAKE) off-bfd AT=15 T=45
+busy:
+	$(MAKE) hot-nearest AT=15 T=75
+busy-load:
+	$(MAKE) hot-load AT=15 T=75
+cable:
+	$(MAKE) flaky-bfd AT=15 T=45
+add:
+	$(MAKE) add-mod AT=12 T=36
+	$(MAKE) add-ring AT=12 T=36
 
 # ---- other ----
 
