@@ -8,6 +8,8 @@
 //	-mode load     the same, but while that PoP is busy, the answer also has the next one
 //	               (the user's resolver picks one of the two at random)
 //
+// anycast.shoppie.pie always gets the anycast address, whatever the mode.
+//
 // A health check asks every PoP's lb for /health each second: no answer twice in a row = down.
 package main
 
@@ -70,14 +72,17 @@ func (s *server) check(p int) {
 	}
 }
 
-// choose returns the addresses to give a user group, and logs the answer.
-func (s *server) choose(user int) []string {
-	ips := s.pick(user)
+// choose returns the addresses of a host name for a user group, and logs the answer.
+func (s *server) choose(host string, user int) []string {
+	ips := []string{world.Anycast}
+	if host != "anycast.shoppie.pie." {
+		ips = s.pick(user)
+	}
 	name := "?"
 	if user >= 0 {
 		name = s.world.Users[user].Name
 	}
-	log.Printf("QUERY from %s -> %v", name, ips)
+	log.Printf("QUERY %s from %s -> %v", host, name, ips)
 	return ips
 }
 
@@ -121,7 +126,7 @@ func (s *server) answer(query []byte, user int) []byte {
 	b.Question(q)
 	b.StartAnswers()
 	if q.Type == dnsmessage.TypeA {
-		for _, ip := range s.choose(user) {
+		for _, ip := range s.choose(q.Name.String(), user) {
 			b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: s.ttl},
 				dnsmessage.AResource{A: netip.MustParseAddr(ip).As4()})
 		}
