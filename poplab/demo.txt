@@ -1,0 +1,11 @@
+# A small world for a live demo: 3 PoPs, 18 containers. Same format as world.txt.
+origin ashburn 39.04 -77.49
+
+pop hanoi    21.03 105.85
+pop hongkong 22.32 114.17
+pop ashburn  39.04 -77.49
+
+link hanoi hongkong
+link hongkong ashburn
+
+user hanoi 21.03 105.85

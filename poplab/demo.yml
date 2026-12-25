@@ -1,0 +1,147 @@
+# Made by cmd/gencompose from demo.txt, do not edit.
+name: world
+
+x-node: &node
+  image: poplab:world
+  cap_add: [NET_ADMIN]
+  sysctls: { net.ipv4.tcp_slow_start_after_idle: 0 }
+  entrypoint: ["sh", "/netem/delay.sh"]
+
+x-router: &router
+  image: quay.io/frrouting/frr:10.2.1
+  privileged: true
+  sysctls: { net.ipv4.ip_forward: 1, net.ipv4.conf.all.rp_filter: 0 }
+  volumes: ["./netem:/netem:ro"]
+  entrypoint: ["sh", "/netem/router.sh"]
+
+services:
+  origin:
+    <<: *node
+    build: .
+    command: ["origin"]
+    networks: { wan: { ipv4_address: 10.19.0.10 } }
+
+  # The CDN's DNS server, in the origin's city.
+  dns:
+    <<: *node
+    command: ["dns", "-mode", "${MODE:-nearest}", "-ttl", "${TTL:-30}", "-capacity", "${CAPACITY:-250}"]
+    environment: { GW: 10.15.0.2 }
+    volumes: ["./demo.txt:/world.txt:ro"]
+    networks: { dns: { ipv4_address: 10.15.0.3 } }
+
+  # ---- hanoi ----
+  isp-hanoi:
+    <<: *router
+    hostname: isp-hanoi
+    environment: { AS: 64601, ID: 10.13.1.2, NEIGHBORS: "10.13.1.3:65000 10.12.1.3:64602", DELAYS: "10.12.1.0/24=6.5ms", KEEPALIVE: "${KEEPALIVE:-60}", HOLD: "${HOLD:-180}", MRAI: "${MRAI:-0}", BFD: "${BFD:-0}", BFD_LOST: "${BFD_LOST:-3}" }
+    networks:
+      edge-hanoi: { ipv4_address: 10.13.1.2 }
+      link-1: { ipv4_address: 10.12.1.2 }
+      user-hanoi: { ipv4_address: 10.14.1.2 }
+
+  pop-hanoi:
+    <<: *router
+    hostname: pop-hanoi
+    environment: { AS: 65000, ID: 10.13.1.3, NEIGHBORS: "10.13.1.2:64601", LB: 10.11.1.3, ANYCAST: 10.255.0.1, KEEPALIVE: "${KEEPALIVE:-60}", HOLD: "${HOLD:-180}", MRAI: "${MRAI:-0}", BFD: "${BFD:-0}", BFD_LOST: "${BFD_LOST:-3}" }
+    networks:
+      pop-hanoi: { ipv4_address: 10.11.1.2 }
+      edge-hanoi: { ipv4_address: 10.13.1.3 }
+
+  lb-hanoi:
+    <<: *node
+    command: ["lb", "-pop", "hanoi", "-caches", "cache-hanoi", "-capacity", "${CAPACITY:-250}", "-load", "${LOAD:-1.25}"]
+    environment: { GW: 10.11.1.2, ANYCAST: 10.255.0.1 }
+    networks: { pop-hanoi: { ipv4_address: 10.11.1.3 } }
+
+  cache-hanoi:
+    <<: *node
+    command: ["edge", "-size", "${CACHE_KB:-2580}", "-admit", "${ADMIT:-1}"] # 2 x 2580 KB = 20% of all avatars
+    environment: { NET: 10.19.0.0/24, DELAY: 204.9ms } # RTT to the origin
+    extra_hosts: ["origin.shoppie.pie:10.19.0.10"]
+    networks: [pop-hanoi, wan]
+    deploy: { replicas: 2 }
+
+  # ---- hongkong ----
+  isp-hongkong:
+    <<: *router
+    hostname: isp-hongkong
+    environment: { AS: 64602, ID: 10.13.2.2, NEIGHBORS: "10.13.2.3:65000 10.12.1.2:64601 10.12.2.3:64603", DELAYS: "10.12.1.0/24=6.5ms 10.12.2.0/24=98.1ms", KEEPALIVE: "${KEEPALIVE:-60}", HOLD: "${HOLD:-180}", MRAI: "${MRAI:-0}", BFD: "${BFD:-0}", BFD_LOST: "${BFD_LOST:-3}" }
+    networks:
+      edge-hongkong: { ipv4_address: 10.13.2.2 }
+      link-1: { ipv4_address: 10.12.1.3 }
+      link-2: { ipv4_address: 10.12.2.2 }
+
+  pop-hongkong:
+    <<: *router
+    hostname: pop-hongkong
+    environment: { AS: 65000, ID: 10.13.2.3, NEIGHBORS: "10.13.2.2:64602", LB: 10.11.2.3, ANYCAST: 10.255.0.1, KEEPALIVE: "${KEEPALIVE:-60}", HOLD: "${HOLD:-180}", MRAI: "${MRAI:-0}", BFD: "${BFD:-0}", BFD_LOST: "${BFD_LOST:-3}" }
+    networks:
+      pop-hongkong: { ipv4_address: 10.11.2.2 }
+      edge-hongkong: { ipv4_address: 10.13.2.3 }
+
+  lb-hongkong:
+    <<: *node
+    command: ["lb", "-pop", "hongkong", "-caches", "cache-hongkong", "-capacity", "${CAPACITY:-250}", "-load", "${LOAD:-1.25}"]
+    environment: { GW: 10.11.2.2, ANYCAST: 10.255.0.1 }
+    networks: { pop-hongkong: { ipv4_address: 10.11.2.3 } }
+
+  cache-hongkong:
+    <<: *node
+    command: ["edge", "-size", "${CACHE_KB:-2580}", "-admit", "${ADMIT:-1}"] # 2 x 2580 KB = 20% of all avatars
+    environment: { NET: 10.19.0.0/24, DELAY: 201.3ms } # RTT to the origin
+    extra_hosts: ["origin.shoppie.pie:10.19.0.10"]
+    networks: [pop-hongkong, wan]
+    deploy: { replicas: 2 }
+
+  # ---- ashburn ----
+  isp-ashburn:
+    <<: *router
+    hostname: isp-ashburn
+    environment: { AS: 64603, ID: 10.13.3.2, NEIGHBORS: "10.13.3.3:65000 10.12.2.2:64602", DELAYS: "10.12.2.0/24=98.1ms", KEEPALIVE: "${KEEPALIVE:-60}", HOLD: "${HOLD:-180}", MRAI: "${MRAI:-0}", BFD: "${BFD:-0}", BFD_LOST: "${BFD_LOST:-3}" }
+    networks:
+      edge-ashburn: { ipv4_address: 10.13.3.2 }
+      link-2: { ipv4_address: 10.12.2.3 }
+      dns: { ipv4_address: 10.15.0.2 }
+
+  pop-ashburn:
+    <<: *router
+    hostname: pop-ashburn
+    environment: { AS: 65000, ID: 10.13.3.3, NEIGHBORS: "10.13.3.2:64603", LB: 10.11.3.3, ANYCAST: 10.255.0.1, KEEPALIVE: "${KEEPALIVE:-60}", HOLD: "${HOLD:-180}", MRAI: "${MRAI:-0}", BFD: "${BFD:-0}", BFD_LOST: "${BFD_LOST:-3}" }
+    networks:
+      pop-ashburn: { ipv4_address: 10.11.3.2 }
+      edge-ashburn: { ipv4_address: 10.13.3.3 }
+
+  lb-ashburn:
+    <<: *node
+    command: ["lb", "-pop", "ashburn", "-caches", "cache-ashburn", "-capacity", "${CAPACITY:-250}", "-load", "${LOAD:-1.25}"]
+    environment: { GW: 10.11.3.2, ANYCAST: 10.255.0.1 }
+    networks: { pop-ashburn: { ipv4_address: 10.11.3.3 } }
+
+  cache-ashburn:
+    <<: *node
+    command: ["edge", "-size", "${CACHE_KB:-2580}", "-admit", "${ADMIT:-1}"] # 2 x 2580 KB = 20% of all avatars
+    environment: { NET: 10.19.0.0/24, DELAY: 5.0ms } # RTT to the origin
+    extra_hosts: ["origin.shoppie.pie:10.19.0.10"]
+    networks: [pop-ashburn, wan]
+    deploy: { replicas: 2 }
+
+  # Users in hanoi, on the ISP of hanoi. They find shoppie.pie through the CDN's DNS server.
+  user-hanoi:
+    <<: *node
+    command: ["sleep", "infinity"]
+    environment: { NET: 10.14.1.0/24, DELAY: 5.0ms, GW: 10.14.1.2, RESOLVER: 10.15.0.3 }
+    volumes: ["./results:/results"]
+    networks: { user-hanoi: { ipv4_address: 10.14.1.3 } }
+
+networks:
+  wan: { ipam: { config: [{ subnet: 10.19.0.0/24, ip_range: 10.19.0.128/25 }] } }
+  dns: { ipam: { config: [{ subnet: 10.15.0.0/24, ip_range: 10.15.0.128/25 }] } }
+  pop-hanoi: { ipam: { config: [{ subnet: 10.11.1.0/24, ip_range: 10.11.1.128/25 }] } }
+  edge-hanoi: { ipam: { config: [{ subnet: 10.13.1.0/24, ip_range: 10.13.1.128/25 }] } }
+  pop-hongkong: { ipam: { config: [{ subnet: 10.11.2.0/24, ip_range: 10.11.2.128/25 }] } }
+  edge-hongkong: { ipam: { config: [{ subnet: 10.13.2.0/24, ip_range: 10.13.2.128/25 }] } }
+  pop-ashburn: { ipam: { config: [{ subnet: 10.11.3.0/24, ip_range: 10.11.3.128/25 }] } }
+  edge-ashburn: { ipam: { config: [{ subnet: 10.13.3.0/24, ip_range: 10.13.3.128/25 }] } }
+  link-1: { ipam: { config: [{ subnet: 10.12.1.0/24, ip_range: 10.12.1.128/25 }] } }
+  link-2: { ipam: { config: [{ subnet: 10.12.2.0/24, ip_range: 10.12.2.128/25 }] } }
+  user-hanoi: { ipam: { config: [{ subnet: 10.14.1.0/24, ip_range: 10.14.1.128/25 }] } }
